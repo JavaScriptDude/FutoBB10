@@ -1,0 +1,380 @@
+diff --git a/java/res/values/strings-uix.xml b/java/res/values/strings-uix.xml
+index 3d0ffcccb..9b2f3e2ee 100644
+--- a/java/res/values/strings-uix.xml
++++ b/java/res/values/strings-uix.xml
+@@ -439,6 +439,8 @@
+     <!-- When translating, rename it to gesture typing if it makes more sense for that language -->
+     <string name="typing_settings_swipe">Swipe Typing (alpha)</string>
+     <string name="typing_settings_swipe_subtitle">Allow swiping from key to key to write words.</string>
++    <string name="typing_settings_swipe_left_delete">Swipe Left Delete</string>
++    <string name="typing_settings_swipe_left_delete_subtitle">Swipe left anywhere on keyboard to delete words.</string>
+     <string name="typing_settings_suggest_emojis">Emoji Suggestions</string>
+     <string name="typing_settings_suggest_emojis_subtitle">Suggest emojis while you\'re typing</string>
+     <string name="typing_settings_vibration_strength">Vibration</string>
+diff --git a/java/src/org/futo/inputmethod/engine/IMEInterface.kt b/java/src/org/futo/inputmethod/engine/IMEInterface.kt
+index 4d8258d94..d08eae7a9 100644
+--- a/java/src/org/futo/inputmethod/engine/IMEInterface.kt
++++ b/java/src/org/futo/inputmethod/engine/IMEInterface.kt
+@@ -71,6 +71,7 @@ interface IMEInterface {
+     fun onUpWithPointerActive()
+     fun onSwipeLanguage(direction: Int)
+     fun onMovingCursorLockEvent(canMoveCursor: Boolean)
++    fun onSwipeLeftWordDeletion()
+     fun clearUserHistoryDictionaries()
+ 
+     /** Refresh as a result of blacklist update */
+diff --git a/java/src/org/futo/inputmethod/engine/general/ActionInputTransactionIME.kt b/java/src/org/futo/inputmethod/engine/general/ActionInputTransactionIME.kt
+index 8ebe7c81b..eae0b6dc5 100644
+--- a/java/src/org/futo/inputmethod/engine/general/ActionInputTransactionIME.kt
++++ b/java/src/org/futo/inputmethod/engine/general/ActionInputTransactionIME.kt
+@@ -60,6 +60,7 @@ class ActionInputTransactionIME(val helper: IMEHelper) : IMEInterface, ActionInp
+     override fun onUpWithPointerActive() {}
+     override fun onSwipeLanguage(direction: Int) {}
+     override fun onMovingCursorLockEvent(canMoveCursor: Boolean) {}
++    override fun onSwipeLeftWordDeletion() {}
+     override fun clearUserHistoryDictionaries() {}
+     override fun requestSuggestionRefresh() {}
+     override fun onLayoutUpdated(layout: KeyboardLayoutSetV2) { }
+diff --git a/java/src/org/futo/inputmethod/engine/general/GeneralIME.kt b/java/src/org/futo/inputmethod/engine/general/GeneralIME.kt
+index 0ff0e9ec5..e2878d80c 100644
+--- a/java/src/org/futo/inputmethod/engine/general/GeneralIME.kt
++++ b/java/src/org/futo/inputmethod/engine/general/GeneralIME.kt
+@@ -589,6 +589,11 @@ class GeneralIME(val helper: IMEHelper) : IMEInterface, WordLearner, SuggestionS
+         // GeneralIME does nothing
+     }
+ 
++    override fun onSwipeLeftWordDeletion() {
++        setNeutralSuggestionStrip()
++        inputLogic.deleteWordWithBB10Behavior(settings.current)
++    }
++
+     override fun clearUserHistoryDictionaries() {
+         dictionaryFacilitator.clearUserHistoryDictionary(context)
+         resetDictionaryFacilitator(force = true)
+diff --git a/java/src/org/futo/inputmethod/engine/general/JapaneseIME.kt b/java/src/org/futo/inputmethod/engine/general/JapaneseIME.kt
+index 4676b90fe..6d642cde7 100644
+--- a/java/src/org/futo/inputmethod/engine/general/JapaneseIME.kt
++++ b/java/src/org/futo/inputmethod/engine/general/JapaneseIME.kt
+@@ -1188,6 +1188,18 @@ class JapaneseIME(val helper: IMEHelper) : IMEInterface {
+ 
+     }
+ 
++    override fun onSwipeLeftWordDeletion() {
++        // JapaneseIME does nothing - could be implemented if needed
++        // For now, fall back to standard backspace behavior
++        onEvent(Event.createSoftwareKeypressEvent(
++            Event.NOT_A_CODE_POINT,
++            Constants.CODE_DELETE,
++            Constants.NOT_A_COORDINATE,
++            Constants.NOT_A_COORDINATE,
++            false
++        ))
++    }
++
+     override fun clearUserHistoryDictionaries() {
+         if(helper.context.isDirectBootUnlocked) {
+             executor.clearUserHistory()
+diff --git a/java/src/org/futo/inputmethod/keyboard/KeyboardActionListener.java b/java/src/org/futo/inputmethod/keyboard/KeyboardActionListener.java
+index 948fba78d..a58061f79 100644
+--- a/java/src/org/futo/inputmethod/keyboard/KeyboardActionListener.java
++++ b/java/src/org/futo/inputmethod/keyboard/KeyboardActionListener.java
+@@ -107,6 +107,7 @@ public interface KeyboardActionListener {
+     public void onUpWithPointerActive();
+     public void onSwipeLanguage(int direction);
+     public void onMovingCursorLockEvent(boolean canMoveCursor);
++    public void onSwipeLeftWordDeletion();
+ 
+     public static final KeyboardActionListener EMPTY_LISTENER = new Adapter();
+ 
+@@ -145,5 +146,7 @@ public interface KeyboardActionListener {
+         public void onSwipeLanguage(int direction) {}
+         @Override
+         public void onMovingCursorLockEvent(boolean canMoveCursor) {}
++        @Override
++        public void onSwipeLeftWordDeletion() {}
+     }
+ }
+diff --git a/java/src/org/futo/inputmethod/keyboard/PointerTracker.java b/java/src/org/futo/inputmethod/keyboard/PointerTracker.java
+index e09c182dc..147158c7e 100644
+--- a/java/src/org/futo/inputmethod/keyboard/PointerTracker.java
++++ b/java/src/org/futo/inputmethod/keyboard/PointerTracker.java
+@@ -150,6 +150,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
+     private boolean mStartedOnFastLongPress;
+     private boolean mCursorMoved = false;
+     private boolean mSpacebarLongPressed = false;
++    private boolean mSwipeLeftDetected = false;
+ 
+     // true if keyboard layout has been changed.
+     private boolean mKeyboardLayoutHasBeenChanged;
+@@ -745,6 +746,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
+             mStartTime = System.currentTimeMillis();
+             mStartedOnFastLongPress = key.isFastLongPress();
+             mSpacebarLongPressed = false;
++            mSwipeLeftDetected = false;
+ 
+             mIsSlidingCursor = key.getCode() == Constants.CODE_DELETE || key.getCode() == Constants.CODE_SPACE;
+             mIsFlickingKey = !mIsSlidingCursor && key.getHasFlick();
+@@ -1014,6 +1016,26 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
+             return;
+         }
+ 
++        // Swipe left anywhere on keyboard for word deletion (BB10 style)
++        if (oldKey != null && !mIsSlidingCursor && !mIsFlickingKey && settingsValues.mSwipeLeftDeleteEnabled) {
++            final int dx = x - mStartX;
++            final int dy = y - mStartY;
++            final int swipeThreshold = sPointerStep * 2; // Minimum distance for swipe detection
++            
++            // Detect horizontal swipe left (negative dx)
++            if (dx < -swipeThreshold && Math.abs(dy) < Math.abs(dx) / 2) {
++                // This is a clear leftward swipe
++                if (!mSwipeLeftDetected) {
++                    mSwipeLeftDetected = true;
++                    sListener.onSwipeLeftWordDeletion();
++                    // Mark tracking as disabled to prevent further actions
++                    cancelTrackingForAction();
++                    setReleasedKeyGraphics(oldKey, true);
++                    return;
++                }
++            }
++        }
++
+         final Key newKey = onMoveKey(x, y);
+         if(newKey != oldKey && mStartedOnFastLongPress) {
+             onLongPressed();
+diff --git a/java/src/org/futo/inputmethod/latin/LatinIMELegacy.java b/java/src/org/futo/inputmethod/latin/LatinIMELegacy.java
+index 49bd23788..58076af78 100644
+--- a/java/src/org/futo/inputmethod/latin/LatinIMELegacy.java
++++ b/java/src/org/futo/inputmethod/latin/LatinIMELegacy.java
+@@ -655,6 +655,14 @@ public class LatinIMELegacy implements KeyboardActionListener,
+         }
+     }
+ 
++    @Override
++    public void onSwipeLeftWordDeletion() {
++        mImeManager.getActiveIME(
++                mSettings.getCurrent()
++        ).onSwipeLeftWordDeletion();
++        hapticAndAudioFeedback(Constants.CODE_DELETE, 0);
++    }
++
+     // TODO: Instead of checking for alphabetic keyboard here, separate keycodes for
+     // alphabetic shift and shift while in symbol layout and get rid of this method.
+     private int getCodePointForKeyboard(final int codePoint) {
+diff --git a/java/src/org/futo/inputmethod/latin/inputlogic/InputLogic.java b/java/src/org/futo/inputmethod/latin/inputlogic/InputLogic.java
+index 26f114c12..62b09ce2e 100644
+--- a/java/src/org/futo/inputmethod/latin/inputlogic/InputLogic.java
++++ b/java/src/org/futo/inputmethod/latin/inputlogic/InputLogic.java
+@@ -2804,4 +2804,149 @@ public final class InputLogic {
+             }
+         }
+     }
++
++    /**
++     * Deletes text using BB10-style swipe left behavior:
++     * - If text is selected, delete the selection and place cursor at start
++     * - If at beginning of text with whitespace ahead, trim leading whitespace
++     * - If only whitespace before cursor, delete all leading whitespace
++     * - Otherwise, delete trailing whitespace and characters back to space or sentence boundary
++     */
++    public void deleteWordWithBB10Behavior(final SettingsValues settingsValues) {
++        if (!mConnection.isConnected()) {
++            Log.w(TAG, "deleteWordWithBB10Behavior: connection not available");
++            return;
++        }
++        
++        mConnection.beginBatchEdit();
++        
++        try {
++            // Finish any composing text first
++            mConnection.finishComposingText();
++            resetComposingState(true /* alsoResetLastComposedWord */);
++            
++            // If there's a selection, just delete it by sending a delete key event
++            if (mConnection.hasSelection()) {
++                // Send a delete key which will delete the selection
++                sendDownUpKeyEvent(KeyEvent.KEYCODE_DEL, 0);
++                return;
++            }
++            
++            // Get text before cursor
++            final CharSequence textBefore = mConnection.getTextBeforeCursor(100, 0);
++            
++            // If no text before cursor, check if we're at the beginning with whitespace ahead
++            if (TextUtils.isEmpty(textBefore)) {
++                // Get text after cursor to check for leading whitespace
++                final CharSequence textAfter = mConnection.getTextAfterCursor(100, 0);
++                if (!TextUtils.isEmpty(textAfter)) {
++                    // Count leading whitespace after cursor
++                    int whitespaceCount = 0;
++                    for (int i = 0; i < textAfter.length(); i++) {
++                        if (Character.isWhitespace(textAfter.charAt(i))) {
++                            whitespaceCount++;
++                        } else {
++                            break;  // Stop at first non-whitespace
++                        }
++                    }
++                    
++                    if (whitespaceCount > 0) {
++                        Log.w(TAG, "deleteWordWithBB10Behavior: at beginning, deleting " + whitespaceCount + " leading whitespace chars");
++                        // Delete forward (using KEYCODE_FORWARD_DEL) to trim leading whitespace
++                        for (int i = 0; i < whitespaceCount; i++) {
++                            sendDownUpKeyEvent(KeyEvent.KEYCODE_FORWARD_DEL, 0);
++                        }
++                        return;
++                    }
++                }
++                Log.w(TAG, "deleteWordWithBB10Behavior: no text before cursor and no leading whitespace");
++                return;
++            }
++            
++            Log.w(TAG, "deleteWordWithBB10Behavior: text before cursor = '" + textBefore + "'");
++            
++            final String text = textBefore.toString();
++            final int cursorPos = text.length();
++            
++            // Check if we're at the beginning (only whitespace before cursor)
++            boolean onlyWhitespace = true;
++            for (int i = 0; i < cursorPos; i++) {
++                if (!Character.isWhitespace(text.charAt(i))) {
++                    onlyWhitespace = false;
++                    break;
++                }
++            }
++            
++            if (onlyWhitespace) {
++                // Delete all leading whitespace using key events for immediate execution
++                for (int i = 0; i < cursorPos; i++) {
++                    sendDownUpKeyEvent(KeyEvent.KEYCODE_DEL, 0);
++                }
++                return;
++            }
++            
++            // Standard case: delete trailing whitespace and all characters back to next space,
++            // or to a period/semicolon that has something before it (to avoid clobbering sentences)
++            int deleteCount = 0;
++            int pos = cursorPos - 1;
++            
++            // First, skip any trailing whitespace
++            while (pos >= 0 && Character.isWhitespace(text.charAt(pos))) {
++                deleteCount++;
++                pos--;
++            }
++            
++            // Then delete all non-whitespace characters
++            // Stop when we hit: whitespace, or when we've deleted back to a period/semicolon
++            // that marks the end of a previous sentence
++            while (pos >= 0) {
++                final char c = text.charAt(pos);
++                
++                // Check if this is a low surrogate (second half of surrogate pair)
++                if (Character.isLowSurrogate(c) && pos > 0 && 
++                    Character.isHighSurrogate(text.charAt(pos - 1))) {
++                    final int codePoint = Character.codePointAt(text, pos - 1);
++                    // This is a surrogate pair
++                    if (Character.isWhitespace(codePoint)) {
++                        break;  // Stop at whitespace
++                    }
++                    deleteCount += 2;
++                    pos -= 2;
++                } else {
++                    if (Character.isWhitespace(c)) {
++                        break;  // Stop at whitespace
++                    }
++                    
++                    // Delete the current character
++                    deleteCount++;
++                    pos--;
++                    
++                    // After deleting, check if what we just deleted was a period/semicolon
++                    // and if there's a previous sentence before it
++                    if ((c == '.' || c == ';') && pos >= 0) {
++                        // Look at what's now at pos (what was before the period/semicolon)
++                        final char prevChar = text.charAt(pos);
++                        if (!Character.isWhitespace(prevChar)) {
++                            // There's content before the period/semicolon
++                            // This means we've reached the end of a previous sentence, stop here
++                            break;
++                        }
++                    }
++                }
++            }
++            
++            if (deleteCount > 0) {
++                Log.w(TAG, "deleteWordWithBB10Behavior: deleting " + deleteCount + " chars");
++                // Use key events instead of deleteSurroundingText to ensure immediate execution
++                // deleteSurroundingText gets deferred when in batch edit
++                for (int i = 0; i < deleteCount; i++) {
++                    sendDownUpKeyEvent(KeyEvent.KEYCODE_DEL, 0);
++                }
++            } else {
++                Log.w(TAG, "deleteWordWithBB10Behavior: deleteCount is 0, nothing to delete");
++            }
++        } finally {
++            mConnection.endBatchEdit();
++        }
++    }
+ }
+diff --git a/java/src/org/futo/inputmethod/latin/settings/Settings.java b/java/src/org/futo/inputmethod/latin/settings/Settings.java
+index 61ac20088..405b503de 100644
+--- a/java/src/org/futo/inputmethod/latin/settings/Settings.java
++++ b/java/src/org/futo/inputmethod/latin/settings/Settings.java
+@@ -109,6 +109,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
+     public static final String PREF_ENABLE_ARROW_ROW = "pref_enable_arrow_row";
+     public static final String PREF_ENABLE_ALT_PERIOD_KEY = "pref_enable_alt_period_key";
+     public static final String PREF_USE_DICT_KEY_BOOSTING = "pref_use_dict_key_boosting";
++    public static final String PREF_SWIPE_LEFT_DELETE = "pref_swipe_left_delete";
+ 
+     private static final String PREF_LAST_USED_PERSONALIZATION_TOKEN =
+             "pref_last_used_personalization_token";
+diff --git a/java/src/org/futo/inputmethod/latin/settings/SettingsValues.java b/java/src/org/futo/inputmethod/latin/settings/SettingsValues.java
+index 22693ecd9..6ffa68396 100644
+--- a/java/src/org/futo/inputmethod/latin/settings/SettingsValues.java
++++ b/java/src/org/futo/inputmethod/latin/settings/SettingsValues.java
+@@ -97,6 +97,7 @@ public class SettingsValues {
+     public final boolean mIsArrowRowEnabled;
+     public final boolean mIsUsingAlternativePeriodKey;
+     public final boolean mUseDictionaryKeyBoosting;
++    public final boolean mSwipeLeftDeleteEnabled;
+     public final int mScreenMetrics;
+ 
+     public final boolean mBackspaceDeletesInsertedText;
+@@ -175,6 +176,7 @@ public class SettingsValues {
+         mIsArrowRowEnabled = prefs.getBoolean(Settings.PREF_ENABLE_ARROW_ROW, false);
+         mIsUsingAlternativePeriodKey = prefs.getBoolean(Settings.PREF_ENABLE_ALT_PERIOD_KEY, false);
+         mUseDictionaryKeyBoosting = prefs.getBoolean(Settings.PREF_USE_DICT_KEY_BOOSTING, true);
++        mSwipeLeftDeleteEnabled = prefs.getBoolean(Settings.PREF_SWIPE_LEFT_DELETE, true);
+         mUseContactsDict = prefs.getBoolean(Settings.PREF_KEY_USE_CONTACTS_DICT, true);
+         mUsePersonalizedDicts = prefs.getBoolean(Settings.PREF_KEY_USE_PERSONALIZED_DICTS, true);
+         mUseDoubleSpacePeriod = prefs.getBoolean(Settings.PREF_KEY_USE_DOUBLE_SPACE_PERIOD, true)
+diff --git a/java/src/org/futo/inputmethod/latin/uix/Settings.kt b/java/src/org/futo/inputmethod/latin/uix/Settings.kt
+index f04a5bd6c..d412adcda 100644
+--- a/java/src/org/futo/inputmethod/latin/uix/Settings.kt
++++ b/java/src/org/futo/inputmethod/latin/uix/Settings.kt
+@@ -386,4 +386,9 @@ val SUGGESTION_BLACKLIST = SettingsKey(
+ val SHOW_EMOJI_SUGGESTIONS = SettingsKey(
+     key = booleanPreferencesKey("suggestEmojis"),
+     default = true
++)
++
++val SWIPE_LEFT_DELETE_ENABLED = SettingsKey(
++    key = booleanPreferencesKey("swipeLeftDeleteEnabled"),
++    default = true
+ )
+\ No newline at end of file
+diff --git a/java/src/org/futo/inputmethod/latin/uix/settings/pages/Typing.kt b/java/src/org/futo/inputmethod/latin/uix/settings/pages/Typing.kt
+index 59671e0ad..8b10531cc 100644
+--- a/java/src/org/futo/inputmethod/latin/uix/settings/pages/Typing.kt
++++ b/java/src/org/futo/inputmethod/latin/uix/settings/pages/Typing.kt
+@@ -817,6 +817,12 @@ val TypingSettingsMenu = UserSettingsMenu(
+                     tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f))
+             }
+         ),
++        userSettingToggleSharedPrefs(
++            title = R.string.typing_settings_swipe_left_delete,
++            subtitle = R.string.typing_settings_swipe_left_delete_subtitle,
++            key = Settings.PREF_SWIPE_LEFT_DELETE,
++            default = {true}
++        ),
+         userSettingToggleDataStore(
+             title = R.string.typing_settings_suggest_emojis,
+             subtitle = R.string.typing_settings_suggest_emojis_subtitle,
