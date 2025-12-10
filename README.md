@@ -15,7 +15,7 @@ The feature can be enabled/disabled in Settings → Typing → "Swipe Left Delet
 ## Base Repository Version
 
 This patch is based on:
-- **Repository**: https://github.com/futo-org/android-keyboard
+- **Repository**: https://gitlab.futo.org/keyboard/latinime.git
 - **Branch**: master
 - **Commit**: c92299b5c2a839e8f4ca1a9a70b569833b22e975
 - **Date**: December 2, 2025
@@ -28,7 +28,7 @@ This patch is based on:
 
 ```bash
 # Clone the FUTO Keyboard repository
-git clone https://github.com/futo-org/android-keyboard.git latinime
+git clone https://gitlab.futo.org/keyboard/latinime.git latinime
 cd latinime
 ```
 
